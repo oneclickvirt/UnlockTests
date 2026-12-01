@@ -441,6 +441,9 @@ func structuredFromResult(result model.Result) StructuredResult {
 }
 
 func stableStructuredResultError(result model.Result) string {
+	if code := utils.ProbeInterceptionCode(result.Err); code != "" {
+		return code
+	}
 	if errors.Is(result.Err, context.Canceled) {
 		return "canceled"
 	}

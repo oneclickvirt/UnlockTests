@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -182,7 +181,7 @@ func WAFStatusCodeFromError(err error) (int, bool) {
 }
 
 func IsWAFBlockError(err error) bool {
-	if err == nil {
+	if err == nil || isTimeoutError(err) {
 		return false
 	}
 	var dnsErr *net.DNSError
@@ -190,7 +189,6 @@ func IsWAFBlockError(err error) bool {
 		return false
 	}
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) ||
 		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) {
 		return true
 	}
@@ -204,8 +202,7 @@ func IsWAFBlockError(err error) bool {
 		strings.Contains(errMsg, "connection was forcibly closed") ||
 		strings.Contains(errMsg, "forcibly closed by the remote host") ||
 		strings.Contains(errMsg, "unexpected eof") ||
-		(strings.Contains(errMsg, "tls:") && strings.Contains(errMsg, "handshake")) ||
-		strings.Contains(errMsg, "client.timeout exceeded")
+		(strings.Contains(errMsg, "tls:") && strings.Contains(errMsg, "handshake"))
 }
 
 func isBannedInfo(info string) bool {
@@ -242,6 +239,9 @@ func isRateLimitError(err error) bool {
 // err: 原始错误
 // name: 服务名称
 func HandleNetworkError(client any, hostname string, err error, name string) model.Result {
+	if result, blocked := interceptedProbeResult(model.Result{Name: name, Err: err}); blocked {
+		return result
+	}
 	if hostname == "" {
 		hostname = extractHostnameFromError(err)
 	}
@@ -280,6 +280,9 @@ func NormalizeResult(client any, result model.Result, fallbackName string) model
 	if result.Name == "" {
 		result.Name = "Unknown"
 	}
+	if intercepted, blocked := interceptedProbeResult(result); blocked {
+		return intercepted
+	}
 	if isRateLimitError(result.Err) {
 		result.Status = model.StatusRateLimited
 		return result
@@ -300,6 +303,10 @@ func NormalizeResult(client any, result model.Result, fallbackName string) model
 	}
 	if (result.Status == model.StatusNo || result.Status == model.StatusUnexpected) && isBannedInfo(result.Info) {
 		result.Status = model.StatusBanned
+		return result
+	}
+	if result.Status == model.StatusUnexpected && isTimeoutError(result.Err) {
+		result.Status = model.StatusTimeout
 		return result
 	}
 	if result.Status == model.StatusUnexpected && result.Err != nil {

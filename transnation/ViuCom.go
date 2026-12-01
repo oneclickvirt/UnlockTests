@@ -9,45 +9,47 @@ import (
 	"github.com/oneclickvirt/UnlockTests/utils"
 )
 
-// ViuCom
-// www.viu.com 仅 ipv4 且 get 请求
 func ViuCom(c *http.Client) model.Result {
-	name := "Viu.com"
-	hostname := "www.viu.com"
+	const name = "Viu.com"
+	const hostname = "www.viu.com"
 	if c == nil {
 		return model.Result{Name: name}
 	}
-	url := "https://www.viu.com"
-	client := utils.Req(c)
-	resp, err := client.R().Get(url)
+	resp, err := utils.Req(c).R().Get("https://" + hostname + "/")
 	if err != nil {
 		return utils.HandleNetworkError(c, hostname, err, name)
 	}
 	defer resp.Body.Close()
-	// b, err := io.ReadAll(resp.Body)
-	// if err != nil {
-	// 	return model.Result{Name: name, Status: model.StatusNetworkErr, Err: fmt.Errorf("can not parse body")}
-	// }
-	// body := string(b)
-	// fmt.Println(body)
-	location := fmt.Sprintf("%s", resp.Request.URL)
-	// fmt.Println(location)
-	if strings.Contains(location, "no-service") {
-		return model.Result{Name: name, Status: model.StatusNo}
-	} else if location != "" {
-		regions := strings.Split(location, "/")
-		if regions[len(regions)-1] == "no-service" || strings.Contains(location, "no-service") {
-			return model.Result{Name: name, Status: model.StatusNo}
-		}
+
+	result := classifyViuResponse(resp.Response)
+	if result.Status == model.StatusYes {
 		result1, result2, result3 := utils.CheckDNS(hostname)
-		unlockType := utils.GetUnlockType(result1, result2, result3)
-		if len(regions) >= 4 {
-			return model.Result{Name: name, Status: model.StatusYes,
-				Region: strings.ToLower(regions[len(regions)-1]), UnlockType: unlockType}
-		} else {
-			return model.Result{Name: name, Status: model.StatusYes, UnlockType: unlockType}
-		}
+		result.UnlockType = utils.GetUnlockType(result1, result2, result3)
 	}
-	return model.Result{Name: name, Status: model.StatusUnexpected,
-		Err: fmt.Errorf("get www.viu.com failed with code: %d", resp.StatusCode)}
+	return result
+}
+
+func classifyViuResponse(resp *http.Response) model.Result {
+	const name = "Viu.com"
+	switch resp.StatusCode {
+	case http.StatusTooManyRequests:
+		return model.Result{Name: name, Status: model.StatusRateLimited, Info: "HTTP 429"}
+	case http.StatusUnavailableForLegalReasons:
+		return model.Result{Name: name, Status: model.StatusNo}
+	case http.StatusOK:
+		if resp.Request != nil && resp.Request.URL != nil && resp.Request.URL.Hostname() == "www.viu.com" {
+			path := strings.Split(strings.Trim(resp.Request.URL.Path, "/"), "/")
+			if len(path) >= 2 && path[0] == "ott" {
+				if path[1] == "no-service" {
+					return model.Result{Name: name, Status: model.StatusNo, Info: "Region unavailable"}
+				}
+				if region := parseCountryCode(path[1]); region != "" {
+					return model.Result{Name: name, Status: model.StatusYes, Region: region}
+				}
+			}
+		}
+		return model.Result{Name: name, Status: model.StatusUnexpected, Info: "Unrecognized Viu destination"}
+	default:
+		return model.Result{Name: name, Status: model.StatusUnexpected, Info: fmt.Sprintf("HTTP %d", resp.StatusCode)}
+	}
 }

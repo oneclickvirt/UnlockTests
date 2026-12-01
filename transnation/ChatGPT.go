@@ -1,158 +1,152 @@
 package transnation
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
+	"time"
 
+	req "github.com/imroc/req/v3"
 	"github.com/oneclickvirt/UnlockTests/model"
 	"github.com/oneclickvirt/UnlockTests/utils"
 )
 
-// OpenAI
-// api.openai.com 仅 ipv4 且 get 请求
+var chatGPTTitle = regexp.MustCompile(`(?i)<title\b[^>]*>\s*ChatGPT(?:\s*:[^<]*)?\s*</title>`)
+
+type chatGPTEndpoints struct {
+	web, ios, android, policy, models, trace string
+}
+
+// OpenAI checks the web entry, with OpenAI's mobile and API endpoints as
+// alternatives when the web response cannot establish availability.
 func OpenAI(c *http.Client) model.Result {
-	name := "ChatGPT"
+	return checkChatGPT(c, chatGPTEndpoints{
+		web:     "https://chatgpt.com/",
+		ios:     "https://ios.chat.openai.com/",
+		android: "https://android.chat.openai.com/",
+		policy:  "https://api.openai.com/compliance/cookie_requirements",
+		models:  "https://api.openai.com/v1/models",
+		trace:   "https://chatgpt.com/cdn-cgi/trace",
+	})
+}
+
+func checkChatGPT(c *http.Client, endpoints chatGPTEndpoints) model.Result {
+	const hostname = "chatgpt.com"
 	if c == nil {
-		return model.Result{Name: name}
+		return model.Result{Name: "ChatGPT"}
 	}
-	var body1, body2, body3 string
-	url1 := "https://api.openai.com/compliance/cookie_requirements"
-	headers1 := map[string]string{
-		"User-Agent":         model.UA_Browser,
-		"authority":          "api.openai.com",
-		"accept":             "*/*",
-		"accept-language":    "zh-CN,zh;q=0.9",
-		"authorization":      "Bearer null",
-		"content-type":       "application/json",
-		"origin":             "https://platform.openai.com",
-		"referer":            "https://platform.openai.com/",
-		"sec-ch-ua":          model.UA_SecCHUA,
-		"sec-ch-ua-mobile":   "?0",
-		"sec-ch-ua-platform": "Windows",
-		"sec-fetch-dest":     "empty",
-		"sec-fetch-mode":     "cors",
-		"sec-fetch-site":     "same-site",
-	}
-	client1 := utils.Req(c)
-	client1 = utils.SetReqHeaders(client1, headers1)
-	resp1, err1 := client1.R().Get(url1)
-
-	url2 := "https://ios.chat.openai.com/"
-	headers2 := map[string]string{
-		"User-Agent":                model.UA_Browser,
-		"authority":                 "ios.chat.openai.com",
-		"accept":                    "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
-		"accept-language":           "zh-CN,zh;q=0.9",
-		"sec-ch-ua":                 model.UA_SecCHUA,
-		"sec-ch-ua-mobile":          "?0",
-		"sec-ch-ua-platform":        "Windows",
-		"sec-fetch-dest":            "document",
-		"sec-fetch-mode":            "navigate",
-		"sec-fetch-site":            "none",
-		"sec-fetch-user":            "?1",
-		"upgrade-insecure-requests": "1",
-	}
-	client2 := utils.Req(c)
-	client2 = utils.SetReqHeaders(client2, headers2)
-	resp2, err2 := client2.R().Get(url2)
-
-	url3 := "https://chat.openai.com/cdn-cgi/trace"
-	client3 := utils.Req(c)
-	resp3, err3 := client3.R().Get(url3)
-
-	var reqStatus1, reqStatus2, reqStatus3 bool
-	if err1 != nil {
-		reqStatus1 = false
-	} else {
-		reqStatus1 = true
-		defer resp1.Body.Close()
-		b1, err11 := io.ReadAll(resp1.Body)
-		if err11 != nil {
-			return model.Result{Name: name, Status: model.StatusNetworkErr, Err: fmt.Errorf("can not parse body")}
-		}
-		body1 = string(b1)
-	}
-	if err2 != nil {
-		reqStatus2 = false
-	} else {
-		reqStatus2 = true
-		defer resp2.Body.Close()
-		b2, err22 := io.ReadAll(resp2.Body)
-		if err22 != nil {
-			return model.Result{Name: name, Status: model.StatusNetworkErr, Err: fmt.Errorf("can not parse body")}
-		}
-		body2 = string(b2)
-	}
-	if err3 != nil {
-		reqStatus3 = false
-	} else {
-		reqStatus3 = true
-		defer resp3.Body.Close()
-		b3, err33 := io.ReadAll(resp3.Body)
-		if err33 != nil {
-			return model.Result{Name: name, Status: model.StatusNetworkErr, Err: fmt.Errorf("can not parse body")}
-		}
-		body3 = string(b3)
-	}
-	unsupportedCountry := strings.Contains(body1, "unsupported_country")
-	VPN := strings.Contains(body2, "VPN")
-	tempList := strings.Split(body3, "\n")
-	var location string
-	if reqStatus3 {
-		for _, line := range tempList {
-			if strings.HasPrefix(line, "loc=") {
-				location = strings.ReplaceAll(line, "loc=", "")
+	result := checkChatGPTEntry(context.Background(), c, utils.Req(c), endpoints.web, "Web entry")
+	if result.Status != model.StatusYes && result.Status != model.StatusRateLimited {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		client := aiFallbackClient(c)
+		for _, mobile := range []struct{ url, label string }{
+			{endpoints.ios, "iOS entry"},
+			{endpoints.android, "Android entry"},
+		} {
+			alternate := checkChatGPTEntry(ctx, c, client, mobile.url, mobile.label)
+			if alternate.Status == model.StatusYes {
+				result = alternate
 				break
 			}
-		}
-	}
-	if (reqStatus1 && resp1 != nil && resp1.StatusCode == 429) || (reqStatus2 && resp2 != nil && resp2.StatusCode == 429) {
-		if location != "" {
-			loc := strings.ToLower(location)
-			exit := utils.GetRegion(loc, model.GptSupportCountry)
-			if exit {
-				return model.Result{Name: name, Status: model.StatusRateLimited, Info: "HTTP 429", Region: loc}
+			// A device-specific denial only settles that device. Preserve a
+			// challenge on the web entry until another route is verified.
+			if result.Status != model.StatusNo && alternate.Status != model.StatusNo {
+				result = utils.ResolveProbeFallback(result, alternate)
 			}
 		}
+		if result.Status != model.StatusYes {
+			// The compliance endpoint can return an explicit country
+			// denial. Its ordinary cookie settings confirm only the policy
+			// endpoint's response.
+			policy := checkChatGPTEntry(ctx, c, client, endpoints.policy, "")
+			if policy.Status == model.StatusNo || result.Status != model.StatusNo {
+				result = utils.ResolveProbeFallback(result, policy)
+			}
+			result = addModelAPIEvidence(ctx, c, result, modelCatalogProbe{url: endpoints.models})
+		}
+	}
+
+	switch result.Status {
+	case model.StatusYes, model.StatusNo, model.StatusRateLimited, model.StatusErr:
+		result.Region, _ = cloudflareTraceLocation(c, hostname, endpoints.trace)
+	}
+	if result.Status == model.StatusYes {
+		if result.Region == "t1" {
+			result.Region = "tor"
+		}
+		checkedEndpoint := endpoints.web
+		switch result.Info {
+		case "iOS entry":
+			checkedEndpoint = endpoints.ios
+		case "Android entry":
+			checkedEndpoint = endpoints.android
+		}
+		if checkedURL, err := url.Parse(checkedEndpoint); err == nil {
+			result1, result2, result3 := utils.CheckDNS(checkedURL.Hostname())
+			result.UnlockType = utils.GetUnlockType(result1, result2, result3)
+		}
+	}
+	return result
+}
+
+func checkChatGPTEntry(ctx context.Context, c *http.Client, client *req.Client, endpoint, label string) model.Result {
+	const name = "ChatGPT"
+	request := client.R().SetContext(ctx)
+	if label == "" {
+		request.SetHeader("Accept", "application/json").
+			SetHeader("Origin", "https://platform.openai.com").
+			SetHeader("Referer", "https://platform.openai.com/")
+	} else if label != "Web entry" {
+		request.SetHeader("Accept", "application/json, text/html")
+	}
+	resp, err := request.Get(endpoint)
+	if err != nil {
+		return utils.HandleNetworkError(c, "", err, name)
+	}
+	defer resp.Body.Close()
+	result := classifyChatGPTResponse(resp.StatusCode, resp.String())
+	if label == "iOS entry" || label == "Android entry" {
+		if err := utils.CloudflareAPIChallenge(resp.StatusCode, resp.Bytes()); err != nil {
+			return utils.HandleNetworkError(c, "", err, name)
+		}
+	}
+	if result.Status == model.StatusYes {
+		if label == "" {
+			return model.Result{Name: name, Status: model.StatusUnexpected}
+		}
+		result.Info = label
+	}
+	return result
+}
+
+func classifyChatGPTResponse(status int, body string) model.Result {
+	const name = "ChatGPT"
+	switch status {
+	case http.StatusTooManyRequests:
 		return model.Result{Name: name, Status: model.StatusRateLimited, Info: "HTTP 429"}
-	}
-	if location == "T1" {
-		return model.Result{Name: name, Status: model.StatusYes, Region: "TOR"}
-	}
-	if !VPN && !unsupportedCountry && reqStatus1 && reqStatus2 && reqStatus3 {
-		if location != "" {
-			loc := strings.ToLower(location)
-			exit := utils.GetRegion(loc, model.GptSupportCountry)
-			result1, result2, result3 := utils.CheckDNS("api.openai.com")
-			unlockType := utils.GetUnlockType(result1, result2, result3)
-			if exit {
-				return model.Result{Name: name, Status: model.StatusYes, Region: loc, UnlockType: unlockType}
-			} else {
-				return model.Result{Name: name, Status: model.StatusYes, Info: "but cdn-cgi not unsupported",
-					Region: location, UnlockType: unlockType}
-			}
-		} else {
-			return model.Result{Name: name, Status: model.StatusYes}
+	case http.StatusUnavailableForLegalReasons:
+		return model.Result{Name: name, Status: model.StatusNo, Info: "Region unavailable"}
+	case http.StatusOK:
+		if chatGPTTitle.MatchString(body) &&
+			(strings.Contains(body, "__reactRouterContext") || strings.Contains(body, "https://chatgpt.com/auth/login")) {
+			return model.Result{Name: name, Status: model.StatusYes, Info: "Web entry"}
 		}
-	} else if !unsupportedCountry && VPN && reqStatus1 {
-		result1, result2, result3 := utils.CheckDNS("chat.openai.com")
-		unlockType := utils.GetUnlockType(result1, result2, result3)
-		return model.Result{Name: name, Status: model.StatusYes, Info: "Only Available with Web Browser",
-			UnlockType: unlockType}
-	} else if unsupportedCountry && !VPN && reqStatus2 {
-		result1, result2, result3 := utils.CheckDNS("ios.chat.openai.com")
-		unlockType := utils.GetUnlockType(result1, result2, result3)
-		return model.Result{Name: name, Status: model.StatusYes, Info: "Only Available with Mobile APP",
-			UnlockType: unlockType}
-	} else if !reqStatus1 && VPN {
-		return model.Result{Name: name, Status: model.StatusNo}
-	} else if VPN && unsupportedCountry {
-		return model.Result{Name: name, Status: model.StatusNo}
-	} else if !reqStatus1 && !reqStatus2 && !reqStatus3 {
-		return model.Result{Name: name, Status: model.StatusNo}
-	} else {
-		return model.Result{Name: name, Status: model.StatusUnexpected}
+		return model.Result{Name: name, Status: model.StatusUnexpected, Info: "Entry unverified"}
+	case http.StatusForbidden, http.StatusBadRequest:
+		var response struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if json.Unmarshal([]byte(body), &response) == nil &&
+			(response.Error.Code == "unsupported_country" || response.Error.Code == "unsupported_country_region_territory") {
+			return model.Result{Name: name, Status: model.StatusNo, Info: "Region unavailable"}
+		}
 	}
+	return model.Result{Name: name, Status: model.StatusUnexpected, Info: fmt.Sprintf("HTTP %d", status)}
 }

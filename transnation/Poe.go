@@ -41,12 +41,12 @@ func Poe(c *http.Client) model.Result {
 	return checkAIRegionalStatus(c, aiRegionalProbe{
 		name:             "Poe",
 		hostname:         "poe.com",
-		url:              "https://poe.com/",
+		url:              "https://poe.com/login",
 		traceURL:         "https://poe.com/cdn-cgi/trace",
-		noRedirect:       true,
-		okCodes:          map[int]bool{http.StatusOK: true, http.StatusMovedPermanently: true, http.StatusFound: true, http.StatusTemporaryRedirect: true, http.StatusPermanentRedirect: true},
-		noCodes:          map[int]bool{http.StatusForbidden: true, http.StatusUnavailableForLegalReasons: true},
+		okCodes:          map[int]bool{http.StatusOK: true},
+		noCodes:          map[int]bool{http.StatusUnavailableForLegalReasons: true},
 		supportCountries: poeSupportCountries,
 		wafKeywords:      defaultAIWAFKeywords(),
+		modelCatalog:     modelCatalogProbe{url: "https://api.poe.com/v1/models"},
 	})
 }

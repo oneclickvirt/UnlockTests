@@ -26,5 +26,6 @@ func Grok(c *http.Client) model.Result {
 		forbiddenCodes:      map[int]bool{http.StatusForbidden: true},
 		restrictedCountries: aiGlobalRestrictedCountries,
 		wafKeywords:         defaultAIWAFKeywords(),
+		modelCatalog:        modelCatalogProbe{url: "https://api.x.ai/v1/models"},
 	})
 }

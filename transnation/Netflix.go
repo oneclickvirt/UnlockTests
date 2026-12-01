@@ -96,26 +96,50 @@ func NetflixCDN(c *http.Client) model.Result {
 // Netflix
 // www.netflix.com 双栈 且 get 请求
 func Netflix(c *http.Client) model.Result {
-	name := "Netflix"
-	hostname := "netflix.com"
+	return checkNetflix(c, "netflix.com",
+		"https://www.netflix.com/title/70143836", // 绝命毒师
+		"https://www.netflix.com/title/81280792", // 乐高
+		"https://www.netflix.com/title/80018499", // Test Patterns
+	)
+}
+
+func checkNetflix(c *http.Client, hostname, firstTitleURL, secondTitleURL, originalURL string) model.Result {
+	const name = "Netflix"
 	if c == nil {
 		return model.Result{Name: name}
 	}
-	url1 := "https://www.netflix.com/title/70143836" // 绝命毒师
-	url2 := "https://www.netflix.com/title/81280792" // 乐高
-	url3 := "https://www.netflix.com/title/80018499" // Test Patterns
 	client1 := utils.Req(c)
-	resp1, err1 := client1.R().Get(url1)
-	if err1 != nil {
+	resp1, err1 := client1.R().Get(firstTitleURL)
+	if err1 != nil && utils.ProbeInterceptionCode(err1) == "" {
 		return utils.HandleNetworkError(c, hostname, err1, name)
 	}
-	defer resp1.Body.Close()
+	if err1 == nil {
+		defer resp1.Body.Close()
+	}
 	client2 := utils.Req(c)
-	resp2, err2 := client2.R().Get(url2)
+	resp2, err2 := client2.R().Get(secondTitleURL)
+	if err2 == nil {
+		defer resp2.Body.Close()
+	}
+	if utils.ProbeInterceptionCode(err1) != "" || utils.ProbeInterceptionCode(err2) != "" {
+		alternate, blocked := resp1, err2
+		if err1 != nil {
+			alternate, blocked = resp2, err1
+			if err2 != nil {
+				alternate = nil
+			}
+		}
+		if alternate != nil && (alternate.StatusCode == 200 || alternate.StatusCode == 301) {
+			body := alternate.String()
+			if netflixHasLicensedTitle(body) {
+				return netflixTitleResult(c, body, originalURL, hostname)
+			}
+		}
+		return utils.HandleNetworkError(c, hostname, blocked, name)
+	}
 	if err2 != nil {
 		return utils.HandleNetworkError(c, hostname, err2, name)
 	}
-	defer resp2.Body.Close()
 	if resp1.StatusCode == 404 && resp2.StatusCode == 404 {
 		return model.Result{Name: name, Status: model.StatusRestricted, Info: "Originals Only"}
 	}
@@ -124,7 +148,6 @@ func Netflix(c *http.Client) model.Result {
 	}
 	if (resp1.StatusCode == 200 || resp1.StatusCode == 301) || (resp2.StatusCode == 200 || resp2.StatusCode == 301) {
 		var bodyToCheck string
-		var region string
 		var hasOhNo1, hasOhNo2 bool
 		if resp1.StatusCode == 200 || resp1.StatusCode == 301 {
 			b1, err := io.ReadAll(resp1.Body)
@@ -133,12 +156,8 @@ func Netflix(c *http.Client) model.Result {
 			}
 			body1 := string(b1)
 			hasOhNo1 = strings.Contains(body1, "Oh no!")
-			hasVideo1 := strings.Contains(body1, `property="og:video"`)
-			hasEpisodes1 := strings.Contains(body1, `data-uia="episodes"`)
-			hasPlayableVideo1 := strings.Contains(body1, `playableVideo`)
-			if hasVideo1 || hasEpisodes1 || hasPlayableVideo1 {
+			if netflixHasLicensedTitle(body1) {
 				bodyToCheck = body1
-				region = extractRegionFromPage(body1)
 			}
 		}
 		if bodyToCheck == "" && (resp2.StatusCode == 200 || resp2.StatusCode == 301) {
@@ -148,44 +167,12 @@ func Netflix(c *http.Client) model.Result {
 			}
 			body2 := string(b2)
 			hasOhNo2 = strings.Contains(body2, "Oh no!")
-			hasVideo2 := strings.Contains(body2, `property="og:video"`)
-			hasEpisodes2 := strings.Contains(body2, `data-uia="episodes"`)
-			hasPlayableVideo2 := strings.Contains(body2, `playableVideo`)
-			if hasVideo2 || hasEpisodes2 || hasPlayableVideo2 {
+			if netflixHasLicensedTitle(body2) {
 				bodyToCheck = body2
-				region = extractRegionFromPage(body2)
 			}
 		}
 		if bodyToCheck != "" {
-			if region == "" {
-				client3 := utils.Req(c)
-				resp3, err3 := client3.R().Get(url3)
-				if err3 != nil {
-					return utils.HandleNetworkError(c, hostname, err3, name)
-				}
-				defer resp3.Body.Close()
-				// req 自动跟随重定向；通过最终 URL 提取地区（如 /gb-en/signup/...）
-				// 仅在 URL 发生变化（即发生了重定向）时才提取地区，避免解析原始 URL 中的 "title" 字段
-				u := ""
-				if resp3.Response != nil && resp3.Response.Request != nil {
-					finalURL := resp3.Response.Request.URL.String()
-					if finalURL != url3 {
-						u = finalURL
-					}
-				}
-				if u != "" {
-					t := strings.SplitN(u, "/", 5)
-					if len(t) >= 5 {
-						region = strings.SplitN(t[3], "-", 2)[0]
-					}
-				}
-				if region == "" {
-					region = "Unknown"
-				}
-			}
-			result1, result2, result3 := utils.CheckDNS(hostname)
-			unlockType := utils.GetUnlockType(result1, result2, result3)
-			return model.Result{Name: name, Status: model.StatusYes, UnlockType: unlockType, Region: strings.ToLower(region)}
+			return netflixTitleResult(c, bodyToCheck, originalURL, hostname)
 		}
 		if hasOhNo1 && hasOhNo2 {
 			return model.Result{Name: name, Status: model.StatusNo}
@@ -201,4 +188,31 @@ func Netflix(c *http.Client) model.Result {
 	}
 	return model.Result{Name: name, Status: model.StatusUnexpected,
 		Err: fmt.Errorf("get www.netflix.com failed with code: %d %d", resp1.StatusCode, resp2.StatusCode)}
+}
+
+func netflixHasLicensedTitle(body string) bool {
+	return strings.Contains(body, `property="og:video"`) ||
+		strings.Contains(body, `data-uia="episodes"`) || strings.Contains(body, "playableVideo")
+}
+
+func netflixTitleResult(c *http.Client, body, originalURL, hostname string) model.Result {
+	region := strings.ToLower(extractRegionFromPage(body))
+	if region == "" {
+		// The original title request supplies region only. A blocked
+		// response here does not invalidate verified licensed content.
+		if resp, err := utils.Req(c).R().Get(originalURL); err == nil {
+			defer resp.Body.Close()
+			if request := resp.Response.Request; request != nil && request.URL != nil &&
+				request.URL.Hostname() == "www.netflix.com" && request.URL.String() != originalURL {
+				language := strings.SplitN(strings.Trim(request.URL.Path, "/"), "/", 2)[0]
+				region = parseCountryCode(strings.SplitN(language, "-", 2)[0])
+			}
+		}
+		if region == "" {
+			region = "unknown"
+		}
+	}
+	result1, result2, result3 := utils.CheckDNS(hostname)
+	return model.Result{Name: "Netflix", Status: model.StatusYes, Region: region,
+		UnlockType: utils.GetUnlockType(result1, result2, result3)}
 }

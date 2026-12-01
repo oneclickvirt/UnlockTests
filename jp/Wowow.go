@@ -119,6 +119,7 @@ func tryRecommendListMethod(c *http.Client) (string, error) {
 		return "", err
 	}
 	// 遍历所有剧集ID尝试获取archiveURL
+	var interception error
 	for _, id := range res.DramaOriginal {
 		var programID string
 		if str, ok := id.(string); ok {
@@ -132,6 +133,12 @@ func tryRecommendListMethod(c *http.Client) (string, error) {
 		if err == nil && archiveURL != "" {
 			return archiveURL, nil
 		}
+		if interception == nil && utils.ProbeInterceptionCode(err) != "" {
+			interception = err
+		}
+	}
+	if interception != nil {
+		return "", interception
 	}
 	return "", fmt.Errorf("no valid archive URL found in recommend list")
 }
@@ -153,7 +160,7 @@ func getMetaId(htmlStr string) string {
 }
 
 // Wowow
-func Wowow(c *http.Client) model.Result {
+func Wowow(c *http.Client) (result model.Result) {
 	name := "WOWOW"
 	hostname := "wowow.co.jp"
 	if c == nil {
@@ -161,7 +168,7 @@ func Wowow(c *http.Client) model.Result {
 	}
 	timestamp := time.Now().UnixNano() / int64(time.Millisecond)
 	var wodUrl string
-	var firstMethodFailed bool
+	var interception error
 	url := fmt.Sprintf("https://www.wowow.co.jp/drama/original/json/lineup.json?_=%d", timestamp)
 	headers := map[string]string{
 		"Accept":             "application/json, text/javascript, */*; q=0.01",
@@ -188,28 +195,41 @@ func Wowow(c *http.Client) model.Result {
 					if err == nil {
 						programID := getProgramUrl(string(b2))
 						if programID != "" {
-							archiveURL, err := getProgramDetails(c, programID)
-							if err == nil {
+							archiveURL, detailsErr := getProgramDetails(c, programID)
+							if detailsErr == nil {
 								wodUrl = archiveURL
+							} else if utils.ProbeInterceptionCode(detailsErr) != "" {
+								interception = detailsErr
 							}
 						}
 					}
+				} else if utils.ProbeInterceptionCode(err) != "" {
+					interception = err
 				}
 			}
 		}
+	} else if utils.ProbeInterceptionCode(err) != "" {
+		interception = err
 	}
 	if wodUrl == "" {
-		firstMethodFailed = true
 		archiveURL, err := tryRecommendListMethod(c)
 		if err == nil {
 			wodUrl = archiveURL
+		} else if interception == nil && utils.ProbeInterceptionCode(err) != "" {
+			interception = err
 		}
 	}
 	if wodUrl == "" {
-		if firstMethodFailed {
-			return model.Result{Name: name, Status: model.StatusErr, Err: fmt.Errorf("both methods failed to get wod URL")}
+		if interception != nil {
+			return utils.HandleNetworkError(c, hostname, interception, name)
 		}
-		return model.Result{Name: name, Status: model.StatusErr, Err: fmt.Errorf("failed to get wod URL")}
+		return model.Result{Name: name, Status: model.StatusErr, Err: fmt.Errorf("both methods failed to get wod URL")}
+	}
+	if interception != nil {
+		defer func() {
+			primary := utils.HandleNetworkError(c, hostname, interception, name)
+			result = utils.ResolveProbeFallback(primary, result)
+		}()
 	}
 	// 获取 meta_id
 	resp3, err := client.R().Get(wodUrl)

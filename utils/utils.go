@@ -74,7 +74,7 @@ var Ipv6HttpClient = &http.Client{
 // reqBaseClient is initialized before callers can start concurrent output
 // capture. Request helpers clone it so client creation never rereads a mutable
 // process-wide stdout handle.
-var reqBaseClient = req.C()
+var reqBaseClient = req.C().OnAfterResponse(rejectProbeInterception)
 
 // ParseInterface 解析网卡IP地址
 func ParseInterface(ifaceName, ipAddr, netType string) (*http.Client, error) {

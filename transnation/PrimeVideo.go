@@ -30,6 +30,7 @@ func PrimeVideo(c *http.Client) model.Result {
 		return model.Result{Name: name, Status: model.StatusNetworkErr, Err: fmt.Errorf("can not parse body")}
 	}
 	body := string(b)
+	var blocked error
 
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		if loc := resp.Header.Get("Location"); loc != "" {
@@ -41,6 +42,8 @@ func PrimeVideo(c *http.Client) model.Result {
 				if b2, readErr := io.ReadAll(resp2.Body); readErr == nil {
 					body = string(b2)
 				}
+			} else if utils.ProbeInterceptionCode(err) != "" {
+				blocked = err
 			}
 		}
 	}
@@ -56,6 +59,9 @@ func PrimeVideo(c *http.Client) model.Result {
 			}
 			resp2, err := client.R().Get(urlStr)
 			if err != nil {
+				if utils.ProbeInterceptionCode(err) != "" {
+					blocked = err
+				}
 				continue
 			}
 			b2, readErr := io.ReadAll(resp2.Body)
@@ -86,5 +92,8 @@ func PrimeVideo(c *http.Client) model.Result {
 		return model.Result{Name: name, Status: model.StatusNo, Region: location}
 	}
 
+	if blocked != nil {
+		return utils.HandleNetworkError(c, hostname, blocked, name)
+	}
 	return model.Result{Name: name, Status: model.StatusNo}
 }

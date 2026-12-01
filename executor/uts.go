@@ -112,9 +112,11 @@ func ShowResult(r *model.Result) (s string) {
 	case model.StatusRateLimited:
 		return formatResult(Yellow, "Rate Limited", *r)
 	case model.StatusErr:
-		s = Yellow("Error")
 		logErr()
-		return s
+		if r.Info != "" {
+			return formatResult(Yellow, "ERROR", *r)
+		}
+		return Yellow("Error")
 	case model.StatusNo:
 		return formatResult(Red, "NO", *r)
 	case model.StatusBanned:
@@ -129,7 +131,7 @@ func ShowResult(r *model.Result) (s string) {
 	case model.StatusCDNRelay:
 		return Blue(model.StatusCDNRelay)
 	case model.StatusUnexpected:
-		s = Purple("Unknown")
+		s = formatResult(Purple, "Unknown", *r)
 		if r.Err != nil {
 			s += ": " + r.Err.Error()
 			logErr()

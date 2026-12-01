@@ -1,6 +1,7 @@
 package transnation
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"io"
@@ -40,7 +41,8 @@ var deepSeekWAFMarkers = []string{
 
 func DeepSeek(c *http.Client) model.Result {
 	endpoint := strings.TrimSpace(os.Getenv(deepSeekIPEnv))
-	return checkDeepSeek(c, endpoint, deepSeekHost)
+	result := checkDeepSeek(c, endpoint, deepSeekHost)
+	return addModelAPIEvidence(context.Background(), c, result, modelCatalogProbe{url: "https://api.deepseek.com/models"})
 }
 
 // checkDeepSeek performs the DeepSeek probe using req through utils.ReqDefault.
@@ -97,6 +99,9 @@ func checkDeepSeek(c *http.Client, endpoint string, hostOverride ...string) mode
 		return utils.HandleNetworkError(c, host, err, name)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return model.Result{Name: name, Status: model.StatusRateLimited, Info: "HTTP 429"}
+	}
 
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, deepSeekMaxBodySize+1))
 	if readErr != nil {
@@ -115,8 +120,6 @@ func checkDeepSeek(c *http.Client, endpoint string, hostOverride ...string) mode
 			return model.Result{Name: name, Status: model.StatusBanned, Info: "WAF"}
 		}
 		return model.Result{Name: name, Status: model.StatusNo}
-	case resp.StatusCode == http.StatusTooManyRequests:
-		return model.Result{Name: name, Status: model.StatusRateLimited, Info: "HTTP 429"}
 	case resp.StatusCode == http.StatusUnavailableForLegalReasons:
 		return model.Result{Name: name, Status: model.StatusNo}
 	default:

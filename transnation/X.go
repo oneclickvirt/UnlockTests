@@ -26,8 +26,11 @@ func checkX(c *http.Client, url, traceURL, hostname string) model.Result {
 	if c == nil {
 		return model.Result{Name: name}
 	}
-	loc, traceStatus, ok := cloudflareTraceLocationStatus(c, hostname, traceURL)
-	if !ok {
+	loc, traceStatus, traceErr := cloudflareTraceLocationStatus(c, hostname, traceURL)
+	if traceErr != nil {
+		if utils.ProbeInterceptionCode(traceErr) != "" {
+			return utils.HandleNetworkError(c, hostname, traceErr, name)
+		}
 		if traceStatus == http.StatusTooManyRequests {
 			return model.Result{Name: name, Status: model.StatusRateLimited, Info: "trace HTTP 429"}
 		}

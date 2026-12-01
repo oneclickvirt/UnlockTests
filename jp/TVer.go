@@ -109,11 +109,16 @@ func TVer(c *http.Client) model.Result {
 	firstCheck := FirstTVer(c)
 	if firstCheck.Status == model.StatusNetworkErr || firstCheck.Status == model.StatusErr {
 		secondCheck := AnotherTVer(c)
+		if secondCheck.Name == "" {
+			secondCheck.Name = firstCheck.Name
+		}
+		if utils.ProbeInterceptionCode(firstCheck.Err) != "" || utils.ProbeInterceptionCode(secondCheck.Err) != "" {
+			return utils.ResolveProbeFallback(firstCheck, secondCheck)
+		}
 		if secondCheck.Status == model.StatusNetworkErr || secondCheck.Status == model.StatusErr {
 			return firstCheck
-		} else {
-			return secondCheck
 		}
+		return secondCheck
 	}
 	return firstCheck
 }

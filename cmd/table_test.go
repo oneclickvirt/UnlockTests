@@ -46,6 +46,9 @@ func TestTableResultValuePreservesFailureClasses(t *testing.T) {
 			t.Errorf("tableResultValue(%q) = %q, want %q", status, got, want)
 		}
 	}
+	if got := tableResultValue(executor.StructuredResult{Status: model.StatusErr, Info: "Cloudflare challenge"}); got != "ERROR" {
+		t.Errorf("Cloudflare challenge table result = %q, want ERROR", got)
+	}
 }
 
 func TestServiceResultTableHasSixAlignedColumns(t *testing.T) {

@@ -1,10 +1,14 @@
 package transnation
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 
 	req "github.com/imroc/req/v3"
 	"github.com/oneclickvirt/UnlockTests/model"
@@ -33,6 +37,15 @@ type aiRegionalProbe struct {
 	supportCountries    []string
 	restrictedCountries []string
 	wafKeywords         []string
+	acceptedBody        func(string) bool
+	regionDeniedPath    string
+	regionDeniedHost    string
+	modelCatalog        modelCatalogProbe
+}
+
+type modelCatalogProbe struct {
+	url     string
+	version string // Anthropic API version if required
 }
 
 var aiGlobalRestrictedCountries = []string{"cn", "ru", "ir", "kp", "cu", "sy"}
@@ -80,18 +93,27 @@ func checkAIRegionalStatus(c *http.Client, probe aiRegionalProbe) model.Result {
 		SetHeader("User-Agent", model.UA_Browser).
 		Get(probe.url)
 	if err != nil {
-		return utils.HandleNetworkError(c, probe.hostname, err, probe.name)
+		result := utils.HandleNetworkError(c, probe.hostname, err, probe.name)
+		if utils.ProbeInterceptionCode(err) != "" {
+			result = addModelAPIEvidence(context.Background(), c, result, probe.modelCatalog)
+			result.Region, _ = cloudflareTraceLocation(c, probe.hostname, probe.traceURL)
+		}
+		return result
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return utils.HandleNetworkError(c, probe.hostname, err, probe.name)
-	}
-	bodyText := strings.ToLower(string(body))
 	if resp.StatusCode == http.StatusTooManyRequests {
 		loc, _ := cloudflareTraceLocation(c, probe.hostname, probe.traceURL)
 		return model.Result{Name: probe.name, Status: model.StatusRateLimited, Region: loc, Info: "HTTP 429"}
 	}
+	if isAIRegionDenialRedirect(resp.StatusCode, resp.Header.Get("Location"), probe) {
+		loc, _ := cloudflareTraceLocation(c, probe.hostname, probe.traceURL)
+		return model.Result{Name: probe.name, Status: model.StatusNo, Region: loc, Info: "Region unavailable"}
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return utils.HandleNetworkError(c, probe.hostname, err, probe.name)
+	}
+	bodyText := strings.ToLower(string(body))
 	// A 403 can mean either an actual WAF block or a provider's normal
 	// regional restriction. Resolve the trace region first for probes that
 	// explicitly classify forbidden responses; otherwise a Cloudflare page
@@ -115,6 +137,9 @@ func checkAIRegionalStatus(c *http.Client, probe aiRegionalProbe) model.Result {
 		if aiWAFBody(bodyText, probe.wafKeywords) {
 			return model.Result{Name: probe.name, Status: model.StatusBanned, Info: "WAF"}
 		}
+		if probe.acceptedBody != nil && !probe.acceptedBody(bodyText) {
+			return model.Result{Name: probe.name, Status: model.StatusUnexpected, Info: "Entry unverified"}
+		}
 		loc, ok := cloudflareTraceLocation(c, probe.hostname, probe.traceURL)
 		if !ok {
 			return model.Result{Name: probe.name, Status: model.StatusYes}
@@ -124,16 +149,76 @@ func checkAIRegionalStatus(c *http.Client, probe aiRegionalProbe) model.Result {
 		if aiWAFBody(bodyText, probe.wafKeywords) {
 			return model.Result{Name: probe.name, Status: model.StatusBanned, Info: "WAF"}
 		}
-		loc, ok := cloudflareTraceLocation(c, probe.hostname, probe.traceURL)
-		if ok && resp.StatusCode >= 200 && resp.StatusCode < 400 {
-			return aiRegionResult(probe.name, probe.hostname, loc, probe.supportCountries, probe.restrictedCountries)
-		}
 		return model.Result{
 			Name:   probe.name,
 			Status: model.StatusUnexpected,
-			Err:    fmt.Errorf("unexpected status code: %d", resp.StatusCode),
+			Info:   fmt.Sprintf("HTTP %d", resp.StatusCode),
 		}
 	}
+}
+
+func aiFallbackClient(c *http.Client) *req.Client {
+	timeout := 4 * time.Second
+	if c.Timeout > 0 {
+		timeout = min(timeout, c.Timeout)
+	}
+	return utils.ReqDefault(c).SetTimeout(timeout).
+		SetRedirectPolicy(req.NoRedirectPolicy()).
+		SetMaxResponseSize(2 << 20)
+}
+
+func addModelAPIEvidence(ctx context.Context, c *http.Client, result model.Result, probe modelCatalogProbe) model.Result {
+	if probe.url == "" || utils.ProbeInterceptionCode(result.Err) == "" {
+		return result
+	}
+	request := aiFallbackClient(c).R().SetContext(ctx).SetHeader("Accept", "application/json")
+	if probe.version != "" {
+		request.SetHeader("anthropic-version", probe.version)
+	}
+	resp, err := request.Get(probe.url)
+	if err != nil {
+		return result
+	}
+	defer resp.Body.Close()
+
+	// These endpoints describe the developer API, not the consumer chat.
+	switch resp.StatusCode {
+	case http.StatusUnauthorized:
+		var response map[string]json.RawMessage
+		if json.Unmarshal(resp.Bytes(), &response) == nil &&
+			(len(response["error"]) != 0 || len(response["detail"]) != 0) {
+			result.Info += " / API 401"
+		}
+	case http.StatusOK:
+		var catalog struct {
+			Data []struct {
+				ID     string `json:"id"`
+				Object string `json:"object"`
+				Type   string `json:"type"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(resp.Bytes(), &catalog) == nil {
+			for _, entry := range catalog.Data {
+				if strings.TrimSpace(entry.ID) != "" && (entry.Object == "model" || entry.Type == "model") {
+					result.Info += " / Catalog only"
+					break
+				}
+			}
+		}
+	}
+	return result
+}
+
+func isAIRegionDenialRedirect(code int, location string, probe aiRegionalProbe) bool {
+	if code < 300 || code >= 400 || probe.regionDeniedPath == "" {
+		return false
+	}
+	destination, err := url.Parse(location)
+	if err != nil || strings.TrimRight(destination.Path, "/") != probe.regionDeniedPath {
+		return false
+	}
+	host := destination.Hostname()
+	return host == "" || strings.EqualFold(host, probe.hostname) || strings.EqualFold(host, probe.regionDeniedHost)
 }
 
 func aiWAFBody(body string, keywords []string) bool {
@@ -146,40 +231,56 @@ func aiWAFBody(body string, keywords []string) bool {
 }
 
 func cloudflareTraceLocation(c *http.Client, hostname, traceURL string) (string, bool) {
-	loc, _, ok := cloudflareTraceLocationStatus(c, hostname, traceURL)
-	return loc, ok
+	loc, _, err := cloudflareTraceLocationStatus(c, hostname, traceURL)
+	return loc, err == nil
 }
 
-func cloudflareTraceLocationStatus(c *http.Client, hostname, traceURL string) (string, int, bool) {
+func cloudflareTraceLocationStatus(c *http.Client, hostname, traceURL string) (string, int, error) {
 	if strings.TrimSpace(traceURL) == "" {
 		traceURL = "https://" + hostname + "/cdn-cgi/trace"
 	}
-	resp, err := utils.Req(c).R().
+	client := utils.Req(c)
+	timeout := 4 * time.Second
+	if c.Timeout > 0 {
+		timeout = min(timeout, c.Timeout)
+	}
+	resp, err := client.SetTimeout(timeout).SetMaxResponseSize(64<<10).R().
 		SetHeader("User-Agent", model.UA_Browser).
 		Get(traceURL)
 	if err != nil {
-		return "", 0, false
+		return "", 0, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", resp.StatusCode, false
+		return "", resp.StatusCode, fmt.Errorf("trace HTTP %d", resp.StatusCode)
 	}
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", resp.StatusCode, false
-	}
-	loc := parseCloudflareTraceLocation(string(b))
+	loc := parseCloudflareTraceLocation(resp.String())
 	if loc == "" {
-		return "", resp.StatusCode, false
+		return "", resp.StatusCode, fmt.Errorf("trace country missing")
 	}
-	return loc, resp.StatusCode, true
+	return loc, resp.StatusCode, nil
 }
 
 func parseCloudflareTraceLocation(body string) string {
 	for _, line := range strings.Split(body, "\n") {
 		if strings.HasPrefix(line, "loc=") {
-			return strings.ToLower(strings.TrimSpace(strings.TrimPrefix(line, "loc=")))
+			value := strings.TrimSpace(strings.TrimPrefix(line, "loc="))
+			if strings.EqualFold(value, "t1") {
+				return "t1"
+			}
+			if value := parseCountryCode(value); value != "" {
+				return value
+			}
 		}
+	}
+	return ""
+}
+
+func parseCountryCode(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if len(value) == 2 && value != "xx" &&
+		value[0] >= 'a' && value[0] <= 'z' && value[1] >= 'a' && value[1] <= 'z' {
+		return value
 	}
 	return ""
 }

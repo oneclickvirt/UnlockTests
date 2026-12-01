@@ -101,14 +101,14 @@ func TestNormalizeResultFillsUnexpectedForEmptyStatus(t *testing.T) {
 	}
 }
 
-func TestNormalizeResultMarksWAFTimeoutAsBanned(t *testing.T) {
+func TestNormalizeResultPreservesTransportTimeout(t *testing.T) {
 	result := NormalizeResult(
 		&http.Client{Transport: Ipv4Transport},
 		model.Result{Name: "Slow", Status: model.StatusNetworkErr, Err: context.DeadlineExceeded},
 		"Fallback",
 	)
-	if result.Status != model.StatusBanned {
-		t.Fatalf("expected %s, got %s", model.StatusBanned, result.Status)
+	if result.Status != model.StatusTimeout {
+		t.Fatalf("expected %s, got %s", model.StatusTimeout, result.Status)
 	}
 
 	result = NormalizeResult(
@@ -116,8 +116,8 @@ func TestNormalizeResultMarksWAFTimeoutAsBanned(t *testing.T) {
 		model.Result{Name: "Slow", Status: model.StatusNetworkErr, Err: &timeoutErr{}},
 		"Fallback",
 	)
-	if result.Status != model.StatusBanned {
-		t.Fatalf("expected net.Error timeout to become %s, got %s", model.StatusBanned, result.Status)
+	if result.Status != model.StatusTimeout {
+		t.Fatalf("expected net.Error timeout to become %s, got %s", model.StatusTimeout, result.Status)
 	}
 }
 

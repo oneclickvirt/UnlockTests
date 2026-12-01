@@ -36,16 +36,7 @@ func BahamutAnime(c *http.Client) model.Result {
 		Deviceid string `json:"deviceid"`
 	}
 	if err := json.Unmarshal(b1, &res1); err != nil {
-		body := string(b1)
-		// 检测 Cloudflare 封禁或系统异常
-		if strings.Contains(body, "Just a moment") || strings.Contains(body, "系統異常回報") {
-			return model.Result{Name: name, Status: model.StatusNo, Info: "Banned by cloudflare"}
-		}
-		// 如果是 HTML 响应（非 JSON），判定为不可用
-		if strings.Contains(err.Error(), "invalid character '<' looking for beginning of value") {
-			return model.Result{Name: name, Status: model.StatusNo}
-		}
-		return model.Result{Name: name, Status: model.StatusErr, Err: err}
+		return model.Result{Name: name, Status: model.StatusErr, Info: "Invalid device API response", Err: err}
 	}
 	// 测试第一个视频 (sn=37783)
 	resp2, err := client.R().

@@ -3,10 +3,11 @@ package jp
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
+	"time"
 
+	req "github.com/imroc/req/v3"
 	"github.com/oneclickvirt/UnlockTests/model"
 	"github.com/oneclickvirt/UnlockTests/utils"
 )
@@ -14,49 +15,83 @@ import (
 // Abema
 // api.abema.io 仅 ipv4 且 get 请求
 func Abema(c *http.Client) model.Result {
-	name := "Abema.TV"
-	hostname := "abema.io"
+	const hostname = "abema.io"
+	result := checkAbema(c, "https://api.abema.io/v1/ip/check")
+	if result.Status == model.StatusYes {
+		result1, result2, result3 := utils.CheckDNS(hostname)
+		result.UnlockType = utils.GetUnlockType(result1, result2, result3)
+	}
+	return result
+}
+
+func checkAbema(c *http.Client, endpoint string) model.Result {
+	const name = "Abema.TV"
 	if c == nil {
 		return model.Result{Name: name}
 	}
-	url := "https://api.abema.io/v1/ip/check?device=android"
-	headers := map[string]string{
-		"User-Agent": model.UA_Dalvik,
-	}
 	client := utils.ReqDefault(c)
-	client = utils.SetReqHeaders(client, headers)
-	resp, err := client.R().Get(url)
+	result := checkAbemaDevice(c, client, endpoint, "android", model.UA_Dalvik)
+	if utils.ProbeInterceptionCode(result.Err) == "" {
+		return result
+	}
+	timeout := 4 * time.Second
+	if c.Timeout > 0 {
+		timeout = min(timeout, c.Timeout)
+	}
+	client.SetTimeout(timeout)
+	for _, device := range []string{"ios", "pc"} {
+		alternate := checkAbemaDevice(c, client, endpoint, device, "")
+		result = utils.ResolveProbeFallback(result, alternate)
+		if utils.ProbeInterceptionCode(result.Err) == "" {
+			break
+		}
+	}
+	return result
+}
+
+func checkAbemaDevice(c *http.Client, client *req.Client, endpoint, device, agent string) model.Result {
+	const name = "Abema.TV"
+	request := client.R().SetQueryParam("device", device)
+	if agent != "" {
+		request.SetHeader("User-Agent", agent)
+	}
+	resp, err := request.Get(endpoint)
 	if err != nil {
-		return utils.HandleNetworkError(c, hostname, err, name)
+		return utils.HandleNetworkError(c, "", err, name)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == 403 {
-		return model.Result{Name: name, Status: model.StatusBanned}
-	}
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return model.Result{Name: name, Status: model.StatusNetworkErr, Err: fmt.Errorf("can not parse body")}
-	}
-	body := string(b)
+	return classifyAbemaIPCheck(resp.StatusCode, resp.Bytes())
+}
+
+func classifyAbemaIPCheck(status int, body []byte) model.Result {
+	const name = "Abema.TV"
 	var abemaRes struct {
 		Message        string `json:"message"`
 		IsoCountryCode string `json:"isoCountryCode"`
 	}
-	if err := json.Unmarshal(b, &abemaRes); err != nil {
-		if strings.Contains(body, "blocked_location") || strings.Contains(body, "anonymous_ip") {
-			return model.Result{Name: name, Status: model.StatusNo}
+	err := json.Unmarshal(body, &abemaRes)
+	if err == nil {
+		switch abemaRes.Message {
+		case "blocked_location":
+			return model.Result{Name: name, Status: model.StatusNo, Info: "Region unavailable"}
+		case "anonymous_ip":
+			return model.Result{Name: name, Status: model.StatusNo, Info: "Anonymous IP"}
 		}
-		return model.Result{Name: name, Status: model.StatusErr, Err: err}
 	}
-	if abemaRes.IsoCountryCode == "JP" || strings.Contains(body, "JP") {
-		result1, result2, result3 := utils.CheckDNS(hostname)
-		unlockType := utils.GetUnlockType(result1, result2, result3)
-		return model.Result{Name: name, Status: model.StatusYes, UnlockType: unlockType, Region: "JP"}
+	switch status {
+	case http.StatusTooManyRequests:
+		return model.Result{Name: name, Status: model.StatusRateLimited, Info: "HTTP 429"}
+	case http.StatusForbidden:
+		return model.Result{Name: name, Status: model.StatusBanned}
+	case http.StatusOK:
+		country := strings.ToUpper(strings.TrimSpace(abemaRes.IsoCountryCode))
+		if country == "JP" {
+			return model.Result{Name: name, Status: model.StatusYes, Region: country}
+		}
+		if len(country) == 2 && country != "XX" &&
+			country[0] >= 'A' && country[0] <= 'Z' && country[1] >= 'A' && country[1] <= 'Z' {
+			return model.Result{Name: name, Status: model.StatusYes, Info: "Oversea Only"}
+		}
 	}
-	if abemaRes.Message == "blocked_location" || abemaRes.Message == "anonymous_ip" {
-		return model.Result{Name: name, Status: model.StatusNo}
-	}
-	result1, result2, result3 := utils.CheckDNS(hostname)
-	unlockType := utils.GetUnlockType(result1, result2, result3)
-	return model.Result{Name: name, Status: model.StatusYes, UnlockType: unlockType, Info: "Oversea Only"}
+	return model.Result{Name: name, Status: model.StatusUnexpected, Info: fmt.Sprintf("IP check HTTP %d", status)}
 }

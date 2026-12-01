@@ -2,6 +2,7 @@ package executor
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"sort"
 	"strings"
 	"syscall"
@@ -11,6 +12,27 @@ import (
 	"github.com/oneclickvirt/UnlockTests/model"
 	"github.com/oneclickvirt/UnlockTests/utils"
 )
+
+func TestShowResultCloudflareInterception(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cf-Mitigated", "challenge")
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+	client := server.Client()
+
+	_, err := utils.Req(client).R().Get(server.URL)
+	got := utils.HandleNetworkError(client, "", err, "Claude")
+	got.Region = "us"
+	if output := ShowResult(&got); !strings.Contains(output, "ERROR") ||
+		!strings.Contains(output, "Cloudflare challenge") || !strings.Contains(output, "Region: US") {
+		t.Fatalf("unexpected text result %q", output)
+	}
+	if structured := structuredFromResult(got); structured.Status != model.StatusErr ||
+		structured.Error != "cloudflare_challenge" || structured.Info != "Cloudflare challenge" {
+		t.Fatalf("unexpected structured result %#v", structured)
+	}
+}
 
 func TestShowResultNetworkErrorWithNilErr(t *testing.T) {
 	got := ShowResult(&model.Result{Name: "Test", Status: model.StatusNetworkErr})

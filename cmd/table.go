@@ -200,15 +200,15 @@ func tableCell(value string) string {
 // outcomes. In particular, a WAF ban or a restricted service must not appear
 // as an ordinary NO result in compact output.
 func tableResultValue(value any) string {
-	status, region := "", ""
+	status, region, info := "", "", ""
 	switch result := value.(type) {
 	case executor.StructuredResult:
-		status, region = result.Status, result.Region
+		status, region, info = result.Status, result.Region, result.Info
 	case model.Result:
-		status, region = result.Status, result.Region
+		status, region, info = result.Status, result.Region, result.Info
 	case *model.Result:
 		if result != nil {
-			status, region = result.Status, result.Region
+			status, region, info = result.Status, result.Region, result.Info
 		}
 	}
 	switch status {
@@ -223,7 +223,12 @@ func tableResultValue(value any) string {
 		return "RESTRICTED"
 	case model.StatusBanned:
 		return "BANNED"
-	case model.StatusNetworkErr, model.StatusDNSFailed, model.StatusErr, model.StatusUnexpected:
+	case model.StatusErr:
+		if info != "" {
+			return "ERROR"
+		}
+		return "ERR"
+	case model.StatusNetworkErr, model.StatusDNSFailed, model.StatusUnexpected:
 		return "ERR"
 	case model.StatusTimeout:
 		return "TIMEOUT"

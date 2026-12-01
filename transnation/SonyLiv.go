@@ -1,15 +1,19 @@
 package transnation
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/oneclickvirt/UnlockTests/model"
 	"github.com/oneclickvirt/UnlockTests/utils"
 )
+
+var sonyLIVInitialState = regexp.MustCompile(`\bwindow\.INITIAL_STATE\s*=\s*`)
 
 // SonyLiv
 // www.sonyliv.com 双栈 且 get 请求
@@ -26,8 +30,14 @@ func SonyLiv(c *http.Client) model.Result {
 		return model.Result{Name: name, Status: model.StatusNetworkErr, Err: err1}
 	}
 	defer resp1.Body.Close()
+	if resp1.StatusCode == http.StatusTooManyRequests {
+		return model.Result{Name: name, Status: model.StatusRateLimited, Info: "HTTP 429"}
+	}
 	if resp1.StatusCode == 403 {
 		return model.Result{Name: name, Status: model.StatusBanned}
+	}
+	if resp1.StatusCode != http.StatusOK {
+		return model.Result{Name: name, Status: model.StatusUnexpected, Info: fmt.Sprintf("Sign-in HTTP %d", resp1.StatusCode)}
 	}
 	b, err := io.ReadAll(resp1.Body)
 	if err != nil {
@@ -46,6 +56,9 @@ func SonyLiv(c *http.Client) model.Result {
 	}
 	jwtToken := utils.ReParse(body1, `resultObj:"([^"]+)`)
 	if jwtToken == "" {
+		if location := parseSonyLIVRegion(b); location != "" {
+			return model.Result{Name: name, Status: model.StatusUnexpected, Region: location, Info: "Sign-in only"}
+		}
 		return model.Result{Name: name, Status: model.StatusErr, Err: fmt.Errorf("can not find jwtToken")}
 	}
 	// fmt.Println(jwtToken)
@@ -127,4 +140,24 @@ func SonyLiv(c *http.Client) model.Result {
 	return model.Result{Name: name, Status: model.StatusNo}
 	// return model.Result{Name: name, Status: model.StatusUnexpected,
 	// 	Err: fmt.Errorf("get apiv2.sonyliv.com failed with code: %d", resp3.StatusCode)}
+}
+
+func parseSonyLIVRegion(body []byte) string {
+	assignment := sonyLIVInitialState.FindIndex(body)
+	if assignment == nil {
+		return ""
+	}
+	var state struct {
+		Country struct {
+			ResultCode string `json:"resultCode"`
+			ResultObj  struct {
+				CountryCode string `json:"country_code"`
+			} `json:"resultObj"`
+		} `json:"country"`
+	}
+	data := json.NewDecoder(bytes.NewReader(body[assignment[1]:]))
+	if data.Decode(&state) != nil || state.Country.ResultCode != "OK" {
+		return ""
+	}
+	return parseCountryCode(state.Country.ResultObj.CountryCode)
 }
