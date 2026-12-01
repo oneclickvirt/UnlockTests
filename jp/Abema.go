@@ -62,7 +62,7 @@ func checkAbemaDevice(c *http.Client, client *req.Client, endpoint, device, agen
 	defer resp.Body.Close()
 	result := classifyAbemaIPCheck(resp.StatusCode, resp.Bytes())
 	if result.Status == model.StatusUnexpected && utils.APIAuthenticationRequired(resp, endpoint) {
-		return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+		return model.Result{Name: name, Status: model.StatusYes}
 	}
 	return result
 }

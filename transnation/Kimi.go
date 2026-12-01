@@ -29,7 +29,7 @@ func Kimi(c *http.Client) model.Result {
 	}
 	defer resp.Body.Close()
 	if utils.APIAuthenticationRequired(resp, apiURL) {
-		return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+		return model.Result{Name: name, Status: model.StatusYes}
 	}
 	switch resp.StatusCode {
 	case http.StatusTooManyRequests:

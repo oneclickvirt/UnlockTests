@@ -39,6 +39,7 @@ func checkChatGPT(c *http.Client, endpoints chatGPTEndpoints) model.Result {
 	if c == nil {
 		return model.Result{Name: "ChatGPT"}
 	}
+	checkedEndpoint := endpoints.web
 	result := checkChatGPTEntry(context.Background(), c, utils.Req(c), endpoints.web, "Web entry")
 	if result.Status != model.StatusYes && result.Status != model.StatusRateLimited {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -51,6 +52,7 @@ func checkChatGPT(c *http.Client, endpoints chatGPTEndpoints) model.Result {
 			alternate := checkChatGPTEntry(ctx, c, client, mobile.url, mobile.label)
 			if alternate.Status == model.StatusYes {
 				result = alternate
+				checkedEndpoint = mobile.url
 				break
 			}
 			// A device-specific denial only settles that device. Preserve a
@@ -68,6 +70,9 @@ func checkChatGPT(c *http.Client, endpoints chatGPTEndpoints) model.Result {
 				result = utils.ResolveProbeFallback(result, policy)
 			}
 			result = addModelAPIEvidence(ctx, c, result, modelCatalogProbe{url: endpoints.models})
+			if result.Status == model.StatusYes {
+				checkedEndpoint = endpoints.models
+			}
 		}
 	}
 
@@ -78,15 +83,6 @@ func checkChatGPT(c *http.Client, endpoints chatGPTEndpoints) model.Result {
 	if result.Status == model.StatusYes {
 		if result.Region == "t1" {
 			result.Region = "tor"
-		}
-		checkedEndpoint := endpoints.web
-		switch result.Info {
-		case "iOS entry":
-			checkedEndpoint = endpoints.ios
-		case "Android entry":
-			checkedEndpoint = endpoints.android
-		case utils.APIAuthenticationInfo:
-			checkedEndpoint = endpoints.models
 		}
 		if checkedURL, err := url.Parse(checkedEndpoint); err == nil {
 			result1, result2, result3 := utils.CheckDNS(checkedURL.Hostname())

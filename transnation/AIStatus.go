@@ -176,18 +176,18 @@ func addModelAPIEvidence(ctx context.Context, c *http.Client, result model.Resul
 		request.SetHeader("anthropic-version", probe.version)
 	}
 	resp, err := request.Get(probe.url)
-	if err != nil {
+	if resp == nil || resp.Response == nil {
 		return result
 	}
-	defer resp.Body.Close()
+	if resp.Body != nil {
+		defer resp.Body.Close()
+	}
 
-	// A 401 from the model API reaches the provider's authentication layer.
-	switch resp.StatusCode {
-	case http.StatusUnauthorized:
-		if utils.APIAuthenticationRequired(resp, probe.url) {
-			return model.Result{Name: result.Name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
-		}
-	case http.StatusOK:
+	if err == nil && utils.APIAuthenticationRequired(resp, probe.url) {
+		return model.Result{Name: result.Name, Status: model.StatusYes}
+	}
+	result = noteAPIFailure(result, resp.StatusCode)
+	if err == nil && resp.StatusCode == http.StatusOK {
 		var catalog struct {
 			Data []struct {
 				ID     string `json:"id"`
@@ -198,12 +198,24 @@ func addModelAPIEvidence(ctx context.Context, c *http.Client, result model.Resul
 		if json.Unmarshal(resp.Bytes(), &catalog) == nil {
 			for _, entry := range catalog.Data {
 				if strings.TrimSpace(entry.ID) != "" && (entry.Object == "model" || entry.Type == "model") {
-					result.Info += " / Catalog only"
+					result.Info += " catalog"
 					break
 				}
 			}
 		}
 	}
+	return result
+}
+
+func noteAPIFailure(result model.Result, status int) model.Result {
+	if status == 0 || status == http.StatusUnauthorized {
+		return result
+	}
+	if result.Info != "" {
+		result.Info += " / "
+	}
+	result.Info += fmt.Sprintf("API %d", status)
+	result.Status = model.StatusErr
 	return result
 }
 

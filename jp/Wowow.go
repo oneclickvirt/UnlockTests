@@ -280,7 +280,7 @@ func Wowow(c *http.Client) (result model.Result) {
 			return model.Result{Name: name, Status: model.StatusNo}
 		}
 		if utils.APIAuthenticationRequired(resp4, authUrl) {
-			return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+			return model.Result{Name: name, Status: model.StatusYes}
 		}
 		if resp4.StatusCode == http.StatusForbidden {
 			switch res.Error.Code {

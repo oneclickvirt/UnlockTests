@@ -35,7 +35,7 @@ func DMMTV(c *http.Client) model.Result {
 		return model.Result{Name: name, Status: model.StatusNo}
 	}
 	if utils.APIAuthenticationRequired(resp, apiURL) {
-		return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+		return model.Result{Name: name, Status: model.StatusYes}
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		return model.Result{Name: name, Status: model.StatusUnexpected, Info: "HTTP 401"}

@@ -51,8 +51,6 @@ func CloudflareAPIChallenge(status int, body []byte) error {
 	return nil
 }
 
-const APIAuthenticationInfo = "API 401"
-
 // APIAuthenticationRequired applies to successful HTTP exchanges with a known
 // service API. A challenge, proxy credential request or redirected response
 // does not establish that the API reached its authentication layer.

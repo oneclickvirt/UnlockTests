@@ -1,6 +1,6 @@
 package model
 
-const UnlockTestsVersion = "v0.0.54"
+const UnlockTestsVersion = "v0.0.55"
 
 var EnableLoger = false
 

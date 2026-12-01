@@ -83,7 +83,7 @@ func TrueID(c *http.Client) model.Result {
 		return model.Result{Name: name, Status: model.StatusNo}
 	}
 	if utils.APIAuthenticationRequired(resp2, apiURL) {
-		return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+		return model.Result{Name: name, Status: model.StatusYes}
 	}
 	if strings.Contains(body, "Access denied") {
 		return model.Result{Name: name, Status: model.StatusNo}

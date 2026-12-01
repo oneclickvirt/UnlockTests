@@ -54,7 +54,7 @@ func BahamutAnime(c *http.Client) model.Result {
 	}
 	body2 := string(b2)
 	if utils.APIAuthenticationRequired(resp2, firstVideoURL) && !strings.Contains(body2, regionUnavailable) {
-		return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+		return model.Result{Name: name, Status: model.StatusYes}
 	}
 	var res2 struct {
 		AnimeSn int `json:"animeSn"`
@@ -78,7 +78,7 @@ func BahamutAnime(c *http.Client) model.Result {
 			return model.Result{Name: name, Status: model.StatusNetworkErr, Err: err}
 		}
 		if utils.APIAuthenticationRequired(resp3, secondVideoURL) && !strings.Contains(string(b3), regionUnavailable) {
-			return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+			return model.Result{Name: name, Status: model.StatusYes}
 		}
 		var res3 struct {
 			AnimeSn int `json:"animeSn"`

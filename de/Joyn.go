@@ -28,7 +28,7 @@ func Joyn(c *http.Client) model.Result {
 	}
 	defer resp.Body.Close()
 	if utils.APIAuthenticationRequired(resp, url) {
-		return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+		return model.Result{Name: name, Status: model.StatusYes}
 	}
 	//fmt.Println(body)
 	if strings.Contains(body, "Unauthorized") {
@@ -64,7 +64,7 @@ func Joyn(c *http.Client) model.Result {
 		return model.Result{Name: name, Status: model.StatusNo}
 	}
 	if utils.APIAuthenticationRequired(resp2, url2) {
-		return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+		return model.Result{Name: name, Status: model.StatusYes}
 	}
 	if listErr != nil {
 		if err := json.Unmarshal([]byte(body2), &res2b); err != nil {

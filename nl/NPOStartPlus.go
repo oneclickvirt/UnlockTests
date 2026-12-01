@@ -32,7 +32,7 @@ func NPOStartPlus(c *http.Client) model.Result {
 		return model.Result{Name: name, Status: model.StatusBanned}
 	}
 	if utils.APIAuthenticationRequired(resp, tokenURL) {
-		return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+		return model.Result{Name: name, Status: model.StatusYes}
 	}
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -78,7 +78,7 @@ func NPOStartPlus(c *http.Client) model.Result {
 			return model.Result{Name: name, Status: model.StatusNo}
 		}
 		if utils.APIAuthenticationRequired(resp2, streamURL) {
-			return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+			return model.Result{Name: name, Status: model.StatusYes}
 		}
 		if resp2.StatusCode == http.StatusOK {
 			result1, result2, result3 := utils.CheckDNS(hostname)

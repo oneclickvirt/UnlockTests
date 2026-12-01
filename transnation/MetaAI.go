@@ -19,10 +19,13 @@ func MetaAI(c *http.Client) model.Result {
 		return model.Result{Name: name}
 	}
 	webURL := "https://" + hostname + "/"
-	result := checkMetaAIEntry(c, utils.Req(c), webURL, false)
+	result, _ := checkMetaAIEntry(c, utils.Req(c), webURL, false)
 	if result.Info == metaVerificationInfo || utils.ProbeInterceptionCode(result.Err) != "" || result.Status == model.StatusUnexpected {
-		alternate := checkMetaAIEntry(c, aiFallbackClient(c), webURL+"ajax", true)
+		alternate, status := checkMetaAIEntry(c, aiFallbackClient(c), webURL+"ajax", true)
 		result = utils.ResolveProbeFallback(result, alternate)
+		if result.Status != model.StatusYes && result.Status != model.StatusNo {
+			result = noteAPIFailure(result, status)
+		}
 	}
 	if result.Status == model.StatusYes {
 		result1, result2, result3 := utils.CheckDNS(hostname)
@@ -31,17 +34,23 @@ func MetaAI(c *http.Client) model.Result {
 	return result
 }
 
-func checkMetaAIEntry(c *http.Client, client *req.Client, endpoint string, api bool) model.Result {
+func checkMetaAIEntry(c *http.Client, client *req.Client, endpoint string, api bool) (model.Result, int) {
 	resp, err := client.R().SetHeader("Accept-Language", "en-US,en;q=0.9").Get(endpoint)
+	status := 0
+	if resp != nil && resp.Response != nil {
+		status = resp.StatusCode
+		if resp.Body != nil {
+			defer resp.Body.Close()
+		}
+	}
 	if err != nil {
-		return utils.HandleNetworkError(c, "", err, "MetaAI")
+		return utils.HandleNetworkError(c, "", err, "MetaAI"), status
 	}
-	defer resp.Body.Close()
-	result := classifyMetaAIResponse(resp.StatusCode, resp.String())
+	result := classifyMetaAIResponse(status, resp.String())
 	if api && result.Status == model.StatusUnexpected && utils.APIAuthenticationRequired(resp, endpoint) {
-		return model.Result{Name: result.Name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+		return model.Result{Name: result.Name, Status: model.StatusYes}, status
 	}
-	return result
+	return result, status
 }
 
 func classifyMetaAIResponse(status int, body string) model.Result {
