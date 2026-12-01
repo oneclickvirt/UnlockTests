@@ -19,9 +19,9 @@ func MetaAI(c *http.Client) model.Result {
 		return model.Result{Name: name}
 	}
 	webURL := "https://" + hostname + "/"
-	result := checkMetaAIEntry(c, utils.Req(c), webURL)
+	result := checkMetaAIEntry(c, utils.Req(c), webURL, false)
 	if result.Info == metaVerificationInfo || utils.ProbeInterceptionCode(result.Err) != "" || result.Status == model.StatusUnexpected {
-		alternate := checkMetaAIEntry(c, aiFallbackClient(c), webURL+"ajax")
+		alternate := checkMetaAIEntry(c, aiFallbackClient(c), webURL+"ajax", true)
 		result = utils.ResolveProbeFallback(result, alternate)
 	}
 	if result.Status == model.StatusYes {
@@ -31,13 +31,17 @@ func MetaAI(c *http.Client) model.Result {
 	return result
 }
 
-func checkMetaAIEntry(c *http.Client, client *req.Client, endpoint string) model.Result {
+func checkMetaAIEntry(c *http.Client, client *req.Client, endpoint string, api bool) model.Result {
 	resp, err := client.R().SetHeader("Accept-Language", "en-US,en;q=0.9").Get(endpoint)
 	if err != nil {
 		return utils.HandleNetworkError(c, "", err, "MetaAI")
 	}
 	defer resp.Body.Close()
-	return classifyMetaAIResponse(resp.StatusCode, resp.String())
+	result := classifyMetaAIResponse(resp.StatusCode, resp.String())
+	if api && result.Status == model.StatusUnexpected && utils.APIAuthenticationRequired(resp, endpoint) {
+		return model.Result{Name: result.Name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+	}
+	return result
 }
 
 func classifyMetaAIResponse(status int, body string) model.Result {

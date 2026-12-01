@@ -79,13 +79,20 @@ func TrueID(c *http.Client) model.Result {
 	}
 	body = string(b)
 	result := getStringBetween(body, `"billboardType":"`, `"`)
-	if result == "GEO_BLOCK" || strings.Contains(body, "Access denied") || resp.StatusCode == 401 {
+	if result == "GEO_BLOCK" || resp2.StatusCode == http.StatusForbidden {
 		return model.Result{Name: name, Status: model.StatusNo}
-	} else if result == "LOADING" {
+	}
+	if utils.APIAuthenticationRequired(resp2, apiURL) {
+		return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+	}
+	if strings.Contains(body, "Access denied") {
+		return model.Result{Name: name, Status: model.StatusNo}
+	}
+	if result == "LOADING" {
 		result1, result2, result3 := utils.CheckDNS(hostname)
 		unlockType := utils.GetUnlockType(result1, result2, result3)
 		return model.Result{Name: name, Status: model.StatusYes, UnlockType: unlockType}
 	}
 	return model.Result{Name: name, Status: model.StatusUnexpected,
-		Err: fmt.Errorf("get  failed with code: %d", resp.StatusCode)}
+		Err: fmt.Errorf("get failed with code: %d", resp2.StatusCode)}
 }

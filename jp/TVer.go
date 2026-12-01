@@ -292,6 +292,9 @@ func FirstTVer(c *http.Client) model.Result {
 		return utils.HandleNetworkError(c, hostname, err, name)
 	}
 	body = string(b)
+	if utils.APIAuthenticationRequired(resp, finalURL) && !strings.Contains(body, "CLIENT_GEO") {
+		return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+	}
 	var res1 struct {
 		ErrorSubcode string `json:"error_subcode"`
 		AccountId    string `json:"account_id"`
@@ -348,6 +351,9 @@ func AnotherTVer(c *http.Client) model.Result {
 		return model.Result{Status: model.StatusNetworkErr, Err: err}
 	}
 	body := string(b)
+	if utils.APIAuthenticationRequired(resp, url) && !strings.Contains(body, "CLIENT_GEO") {
+		return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+	}
 	var res1 struct {
 		ErrorSubcode string `json:"error_subcode"`
 		AccountId    string `json:"account_id"`

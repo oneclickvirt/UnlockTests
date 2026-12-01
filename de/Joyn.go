@@ -27,6 +27,9 @@ func Joyn(c *http.Client) model.Result {
 		return utils.HandleNetworkError(c, hostname, err, name)
 	}
 	defer resp.Body.Close()
+	if utils.APIAuthenticationRequired(resp, url) {
+		return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+	}
 	//fmt.Println(body)
 	if strings.Contains(body, "Unauthorized") {
 		return model.Result{Name: name, Status: model.StatusUnexpected, Err: fmt.Errorf("Unauthorized")}
@@ -56,7 +59,14 @@ func Joyn(c *http.Client) model.Result {
 	var res2b struct {
 		Token string `json:"entitlement_token"`
 	}
-	if err := json.Unmarshal([]byte(body2), &res2a); err != nil {
+	listErr := json.Unmarshal([]byte(body2), &res2a)
+	if listErr == nil && len(res2a) > 0 && res2a[0].Code == "ENT_AssetNotAvailableInCountry" {
+		return model.Result{Name: name, Status: model.StatusNo}
+	}
+	if utils.APIAuthenticationRequired(resp2, url2) {
+		return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+	}
+	if listErr != nil {
 		if err := json.Unmarshal([]byte(body2), &res2b); err != nil {
 			return model.Result{Name: name, Status: model.StatusUnexpected, Err: err}
 		}
@@ -65,9 +75,6 @@ func Joyn(c *http.Client) model.Result {
 			unlockType := utils.GetUnlockType(result1, result2, result3)
 			return model.Result{Name: name, Status: model.StatusYes, UnlockType: unlockType}
 		}
-	}
-	if len(res2a) > 0 && res2a[0].Code == "ENT_AssetNotAvailableInCountry" {
-		return model.Result{Name: name, Status: model.StatusNo}
 	}
 	return model.Result{Name: name, Status: model.StatusUnexpected,
 		Err: fmt.Errorf("get joyn.de with code: %d %d", resp.StatusCode, resp2.StatusCode)}

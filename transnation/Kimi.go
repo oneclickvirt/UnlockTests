@@ -15,6 +15,7 @@ var kimiRegionRegex = regexp.MustCompile(`"useRegion":"REGION_([^"]+)"`)
 func Kimi(c *http.Client) model.Result {
 	name := "Kimi"
 	hostname := "www.kimi.com"
+	const apiURL = "https://www.kimi.com/apiv2/kimi.gateway.order.v1.GoodsService/ListGoods"
 	if c == nil {
 		return model.Result{Name: name}
 	}
@@ -22,11 +23,14 @@ func Kimi(c *http.Client) model.Result {
 		SetHeader("Content-Type", "application/json").
 		SetHeader("User-Agent", model.UA_Browser).
 		SetBody("{}").
-		Post("https://www.kimi.com/apiv2/kimi.gateway.order.v1.GoodsService/ListGoods")
+		Post(apiURL)
 	if err != nil {
 		return utils.HandleNetworkError(c, hostname, err, name)
 	}
 	defer resp.Body.Close()
+	if utils.APIAuthenticationRequired(resp, apiURL) {
+		return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+	}
 	switch resp.StatusCode {
 	case http.StatusTooManyRequests:
 		return model.Result{Name: name, Status: model.StatusRateLimited, Info: "HTTP 429"}

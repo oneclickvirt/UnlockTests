@@ -181,13 +181,11 @@ func addModelAPIEvidence(ctx context.Context, c *http.Client, result model.Resul
 	}
 	defer resp.Body.Close()
 
-	// These endpoints describe the developer API, not the consumer chat.
+	// A 401 from the model API reaches the provider's authentication layer.
 	switch resp.StatusCode {
 	case http.StatusUnauthorized:
-		var response map[string]json.RawMessage
-		if json.Unmarshal(resp.Bytes(), &response) == nil &&
-			(len(response["error"]) != 0 || len(response["detail"]) != 0) {
-			result.Info += " / API 401"
+		if utils.APIAuthenticationRequired(resp, probe.url) {
+			return model.Result{Name: result.Name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
 		}
 	case http.StatusOK:
 		var catalog struct {

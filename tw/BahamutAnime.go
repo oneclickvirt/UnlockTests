@@ -39,9 +39,11 @@ func BahamutAnime(c *http.Client) model.Result {
 		return model.Result{Name: name, Status: model.StatusErr, Info: "Invalid device API response", Err: err}
 	}
 	// 测试第一个视频 (sn=37783)
+	const regionUnavailable = "很抱歉！本節目因授權因素無法在您的所在地區播放。"
+	firstVideoURL := "https://ani.gamer.com.tw/ajax/token.php?adID=89422&sn=37783&device=" + res1.Deviceid
 	resp2, err := client.R().
 		SetHeader("x-custom-headers", "true").
-		Get("https://ani.gamer.com.tw/ajax/token.php?adID=89422&sn=37783&device=" + res1.Deviceid)
+		Get(firstVideoURL)
 	if err != nil {
 		return model.Result{Name: name, Status: model.StatusNetworkErr, Err: err}
 	}
@@ -51,6 +53,9 @@ func BahamutAnime(c *http.Client) model.Result {
 		return model.Result{Name: name, Status: model.StatusNetworkErr, Err: err}
 	}
 	body2 := string(b2)
+	if utils.APIAuthenticationRequired(resp2, firstVideoURL) && !strings.Contains(body2, regionUnavailable) {
+		return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+	}
 	var res2 struct {
 		AnimeSn int `json:"animeSn"`
 	}
@@ -60,9 +65,10 @@ func BahamutAnime(c *http.Client) model.Result {
 	// 如果第一个视频可以访问
 	if res2.AnimeSn != 0 {
 		// 测试第二个视频 (sn=38832) - 仅限台湾地区
+		secondVideoURL := "https://ani.gamer.com.tw/ajax/token.php?adID=89422&sn=38832&device=" + res1.Deviceid
 		resp3, err := client.R().
 			SetHeader("x-custom-headers", "true").
-			Get("https://ani.gamer.com.tw/ajax/token.php?adID=89422&sn=38832&device=" + res1.Deviceid)
+			Get(secondVideoURL)
 		if err != nil {
 			return model.Result{Name: name, Status: model.StatusNetworkErr, Err: err}
 		}
@@ -70,6 +76,9 @@ func BahamutAnime(c *http.Client) model.Result {
 		b3, err := io.ReadAll(resp3.Body)
 		if err != nil {
 			return model.Result{Name: name, Status: model.StatusNetworkErr, Err: err}
+		}
+		if utils.APIAuthenticationRequired(resp3, secondVideoURL) && !strings.Contains(string(b3), regionUnavailable) {
+			return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
 		}
 		var res3 struct {
 			AnimeSn int `json:"animeSn"`

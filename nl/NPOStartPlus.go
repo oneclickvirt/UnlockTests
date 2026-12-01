@@ -28,8 +28,11 @@ func NPOStartPlus(c *http.Client) model.Result {
 		return utils.HandleNetworkError(c, hostname, err, name)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == 403 {
+	if resp.StatusCode == http.StatusForbidden {
 		return model.Result{Name: name, Status: model.StatusBanned}
+	}
+	if utils.APIAuthenticationRequired(resp, tokenURL) {
+		return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
 	}
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -59,7 +62,7 @@ func NPOStartPlus(c *http.Client) model.Result {
 			return utils.HandleNetworkError(c, hostname, err, name)
 		}
 		defer resp2.Body.Close()
-		if resp2.StatusCode == 403 {
+		if resp2.StatusCode == http.StatusForbidden {
 			return model.Result{Name: name, Status: model.StatusBanned}
 		}
 		b, err = io.ReadAll(resp2.Body)
@@ -70,18 +73,19 @@ func NPOStartPlus(c *http.Client) model.Result {
 		// fmt.Println(body)
 		// fmt.Println(resp2.StatusCode)
 		// {"status":451,"body":"Dit programma mag niet bekeken worden vanaf jouw locatie."}
-		if resp2.StatusCode == 403 {
-			return model.Result{Name: name, Status: model.StatusBanned}
-		} else if resp2.StatusCode == 451 || resp2.StatusCode == 401 ||
+		if resp2.StatusCode == http.StatusUnavailableForLegalReasons ||
 			strings.Contains(body, "Dit programma mag niet bekeken worden vanaf jouw locatie.") {
 			return model.Result{Name: name, Status: model.StatusNo}
-		} else if resp2.StatusCode == 200 {
+		}
+		if utils.APIAuthenticationRequired(resp2, streamURL) {
+			return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+		}
+		if resp2.StatusCode == http.StatusOK {
 			result1, result2, result3 := utils.CheckDNS(hostname)
 			unlockType := utils.GetUnlockType(result1, result2, result3)
 			return model.Result{Name: name, Status: model.StatusYes, UnlockType: unlockType}
-		} else {
-			return model.Result{Name: name, Status: model.StatusNo}
 		}
+		return model.Result{Name: name, Status: model.StatusNo}
 	}
 	return model.Result{Name: name, Status: model.StatusNo, Err: fmt.Errorf("Token get null")}
 }

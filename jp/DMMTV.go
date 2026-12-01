@@ -2,7 +2,6 @@ package jp
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -18,7 +17,8 @@ func DMMTV(c *http.Client) model.Result {
 	if c == nil {
 		return model.Result{Name: name}
 	}
-	resp, body, err := utils.PostJson(c, "https://api.beacon.dmm.com/v1/streaming/start",
+	const apiURL = "https://api.beacon.dmm.com/v1/streaming/start"
+	resp, body, err := utils.PostJson(c, apiURL,
 		`{"player_name":"dmmtv_browser","player_version":"0.0.0","content_type_detail":"VOD_SVOD","content_id":"11uvjcm4fw2wdu7drtd1epnvz","purchase_product_id":null}`,
 		map[string]string{"User-Agent": model.UA_Browser},
 	)
@@ -30,25 +30,25 @@ func DMMTV(c *http.Client) model.Result {
 		IsBkocked   bool   `json:"is_blocked"`
 		BlockStatus string `json:"block_status"`
 	}
-	if err := json.Unmarshal([]byte(body), &res); err != nil {
+	parseErr := json.Unmarshal([]byte(body), &res)
+	if resp.StatusCode == http.StatusForbidden || res.IsBkocked || (parseErr != nil && strings.Contains(body, "FOREIGN")) {
+		return model.Result{Name: name, Status: model.StatusNo}
+	}
+	if utils.APIAuthenticationRequired(resp, apiURL) {
+		return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return model.Result{Name: name, Status: model.StatusUnexpected, Info: "HTTP 401"}
+	}
+	if parseErr != nil {
 		if strings.Contains(body, "UNAUTHORIZED") {
 			result1, result2, result3 := utils.CheckDNS(hostname)
 			unlockType := utils.GetUnlockType(result1, result2, result3)
 			return model.Result{Name: name, Status: model.StatusYes, UnlockType: unlockType}
 		}
-		if strings.Contains(body, "FOREIGN") {
-			return model.Result{Name: name, Status: model.StatusNo}
-		}
-		return model.Result{Name: name, Status: model.StatusErr, Err: err}
+		return model.Result{Name: name, Status: model.StatusErr, Err: parseErr}
 	}
-	if res.IsBkocked {
-		return model.Result{Name: name, Status: model.StatusNo}
-	}
-	if !res.IsBkocked {
-		result1, result2, result3 := utils.CheckDNS(hostname)
-		unlockType := utils.GetUnlockType(result1, result2, result3)
-		return model.Result{Name: name, Status: model.StatusYes, UnlockType: unlockType}
-	}
-	return model.Result{Name: name, Status: model.StatusUnexpected,
-		Err: fmt.Errorf("get api.beacon.dmm.com failed with code: %d", resp.StatusCode)}
+	result1, result2, result3 := utils.CheckDNS(hostname)
+	unlockType := utils.GetUnlockType(result1, result2, result3)
+	return model.Result{Name: name, Status: model.StatusYes, UnlockType: unlockType}
 }

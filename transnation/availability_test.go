@@ -20,9 +20,13 @@ func TestAIModelCatalogFallback(t *testing.T) {
 		wantCalls                 int32
 	}{
 		{"catalog supplements the result", 403, 200, true, `{"data":[{"id":"poe-test","object":"model"}]}`, model.StatusErr, "Cloudflare challenge / Catalog only", 1},
-		{"authentication is inconclusive", 403, 401, true, `{"type":"error","error":{"type":"authentication_error"}}`, model.StatusErr, "Cloudflare challenge / API 401", 1},
+		{"official API requires authentication", 403, 401, true, `{"type":"error","error":{"type":"authentication_error"}}`, model.StatusYes, utils.APIAuthenticationInfo, 1},
+		{"official API can return a bare 401", 403, 401, true, "", model.StatusYes, utils.APIAuthenticationInfo, 1},
+		{"401 with a device challenge", 403, 401, true, `{"type":"dc","cf_details":"opaque"}`, model.StatusErr, "Cloudflare challenge", 1},
+		{"403 from the API is not authentication", 403, 403, true, `{"error":{"code":"forbidden"}}`, model.StatusErr, "Cloudflare challenge", 1},
 		{"empty catalog is inconclusive", 403, 200, true, `{"data":[]}`, model.StatusErr, "Cloudflare challenge", 1},
 		{"ordinary region denial skips API", 451, 200, false, "", model.StatusNo, "", 0},
+		{"ordinary web 401 is inconclusive", 401, 401, false, "", model.StatusUnexpected, "HTTP 401", 0},
 		{"ordinary web success skips API", 200, 200, false, "", model.StatusYes, "", 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -78,8 +82,10 @@ func TestChatGPTAppAndAPIFallbacks(t *testing.T) {
 		{"iOS works", validEntry, "", "", "", "iOS entry", model.StatusYes, true},
 		{"Android works", "challenge", validEntry, "", "", "Android entry", model.StatusYes, true},
 		{"API model list only", "challenge", "challenge", "", "catalog", "Cloudflare challenge / Catalog only", model.StatusErr, true},
-		{"cookie settings do not establish ChatGPT access", "challenge", "challenge", "cookie settings", "auth", "Cloudflare challenge / API 401", model.StatusErr, true},
-		{"native challenge remains when web is inconclusive", "", "challenge", "cookie settings", "auth", "Cloudflare challenge / API 401", model.StatusErr, false},
+		{"cookie settings do not establish ChatGPT access", "challenge", "challenge", "cookie settings", "", "Cloudflare challenge", model.StatusErr, true},
+		{"official model API authentication settles a web challenge", "challenge", "challenge", "cookie settings", "auth", utils.APIAuthenticationInfo, model.StatusYes, true},
+		{"official model API authentication settles a native challenge", "", "challenge", "cookie settings", "auth", utils.APIAuthenticationInfo, model.StatusYes, false},
+		{"mobile and cookie 401 alone are inconclusive", "auth", "auth", "auth", "", "Cloudflare challenge", model.StatusErr, true},
 		{"explicit country denial", "challenge", "challenge", "denied", "auth", "Region unavailable", model.StatusNo, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -135,6 +141,39 @@ func TestChatGPTAppAndAPIFallbacks(t *testing.T) {
 				t.Fatalf("successful result retained an error: %v", got.Err)
 			}
 		})
+	}
+}
+
+func TestMetaAIOnlyAcceptsAuthenticationFromTheAPI(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/challenge":
+			w.Header().Set("Cf-Mitigated", "challenge")
+		case "/proxy":
+			w.Header().Set("Proxy-Authenticate", `Basic realm="gateway"`)
+		case "/redirect":
+			http.Redirect(w, r, "/login", http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	for _, tc := range []struct {
+		path   string
+		api    bool
+		status string
+	}{
+		{"/", false, model.StatusUnexpected},
+		{"/ajax", true, model.StatusYes},
+		{"/challenge", true, model.StatusErr},
+		{"/proxy", true, model.StatusUnexpected},
+		{"/redirect", true, model.StatusUnexpected},
+	} {
+		client := server.Client()
+		got := checkMetaAIEntry(client, utils.ReqDefault(client), server.URL+tc.path, tc.api)
+		if got.Status != tc.status || tc.status == model.StatusYes && (got.Info != utils.APIAuthenticationInfo || got.Err != nil) {
+			t.Errorf("%s api=%t: got %#v, want %s", tc.path, tc.api, got, tc.status)
+		}
 	}
 }
 

@@ -269,26 +269,28 @@ func Wowow(c *http.Client) (result model.Result) {
 	if err != nil {
 		return model.Result{Name: name, Status: model.StatusNetworkErr, Info: "4", Err: err}
 	}
-	if resp4.StatusCode == 403 {
+	if resp4.StatusCode == http.StatusForbidden || resp4.StatusCode == http.StatusUnauthorized {
 		var res struct {
 			Error struct {
 				Code int `json:"code"`
 			} `json:"error"`
 		}
-		if err := json.Unmarshal([]byte(body4), &res); err == nil {
+		parseErr := json.Unmarshal([]byte(body4), &res)
+		if parseErr == nil && res.Error.Code == 2055 {
+			return model.Result{Name: name, Status: model.StatusNo}
+		}
+		if utils.APIAuthenticationRequired(resp4, authUrl) {
+			return model.Result{Name: name, Status: model.StatusYes, Info: utils.APIAuthenticationInfo}
+		}
+		if resp4.StatusCode == http.StatusForbidden {
 			switch res.Error.Code {
-			case 2055:
-				return model.Result{Name: name, Status: model.StatusNo}
 			case 2041, 2003:
-				result1, result2, result3 := utils.CheckDNS(hostname)
-				unlockType := utils.GetUnlockType(result1, result2, result3)
-				return model.Result{Name: name, Status: model.StatusYes, UnlockType: unlockType}
-			default:
-				if strings.Contains(body4, "VPN") || strings.Contains(body4, "Forbidden") {
-					return model.Result{Name: name, Status: model.StatusNo}
+				if parseErr == nil {
+					result1, result2, result3 := utils.CheckDNS(hostname)
+					unlockType := utils.GetUnlockType(result1, result2, result3)
+					return model.Result{Name: name, Status: model.StatusYes, UnlockType: unlockType}
 				}
 			}
-		} else {
 			if strings.Contains(body4, "VPN") || strings.Contains(body4, "Forbidden") {
 				return model.Result{Name: name, Status: model.StatusNo}
 			}

@@ -85,6 +85,8 @@ func checkChatGPT(c *http.Client, endpoints chatGPTEndpoints) model.Result {
 			checkedEndpoint = endpoints.ios
 		case "Android entry":
 			checkedEndpoint = endpoints.android
+		case utils.APIAuthenticationInfo:
+			checkedEndpoint = endpoints.models
 		}
 		if checkedURL, err := url.Parse(checkedEndpoint); err == nil {
 			result1, result2, result3 := utils.CheckDNS(checkedURL.Hostname())

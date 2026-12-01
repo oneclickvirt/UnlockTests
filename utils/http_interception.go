@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -37,7 +38,7 @@ var (
 
 // CloudflareAPIChallenge recognizes the native ChatGPT clients' JSON challenge.
 func CloudflareAPIChallenge(status int, body []byte) error {
-	if status != http.StatusForbidden {
+	if status != http.StatusForbidden && status != http.StatusUnauthorized {
 		return nil
 	}
 	var response struct {
@@ -48,6 +49,23 @@ func CloudflareAPIChallenge(status int, body []byte) error {
 		return cloudflareChallenge
 	}
 	return nil
+}
+
+const APIAuthenticationInfo = "API 401"
+
+// APIAuthenticationRequired applies to successful HTTP exchanges with a known
+// service API. A challenge, proxy credential request or redirected response
+// does not establish that the API reached its authentication layer.
+func APIAuthenticationRequired(response *req.Response, endpoint string) bool {
+	if response == nil || response.Response == nil || response.StatusCode != http.StatusUnauthorized ||
+		response.Header.Get("Proxy-Authenticate") != "" || response.Response.Request == nil ||
+		CloudflareAPIChallenge(response.StatusCode, response.Bytes()) != nil {
+		return false
+	}
+	target, err := url.Parse(endpoint)
+	actual := response.Response.Request.URL
+	return err == nil && actual != nil && actual.Scheme == target.Scheme &&
+		strings.EqualFold(actual.Host, target.Host) && actual.EscapedPath() == target.EscapedPath()
 }
 
 // ProbeInterceptionCode identifies a challenge or denial from an intermediary.
