@@ -949,6 +949,8 @@ func parseSelection(flagString string) bool {
 }
 
 func ReadSelect(language, flagString string) bool {
+	runTestsMutex.Lock()
+	defer runTestsMutex.Unlock()
 	if flagString == "" {
 		prompt := ""
 		if language == "zh" {
@@ -1196,6 +1198,23 @@ func RunNamedTests(client *http.Client, ipVersion, language string, useProgressB
 func RunTests(client *http.Client, ipVersion, language string, useProgressBar bool) string {
 	runTestsMutex.Lock()
 	defer runTestsMutex.Unlock()
+	return runTestsLocked(client, ipVersion, language, useProgressBar)
+}
+
+// RunTestsForSelection chooses and runs one group atomically. Other clients
+// can list or run a different group without changing this report mid-flight.
+func RunTestsForSelection(client *http.Client, selection, ipVersion, language string, useProgressBar bool) (string, error) {
+	runTestsMutex.Lock()
+	defer runTestsMutex.Unlock()
+	state := snapshotSelectionState()
+	defer restoreSelectionState(state)
+	if !parseSelection(selection) {
+		return "", fmt.Errorf("invalid unlock test selection")
+	}
+	return runTestsLocked(client, ipVersion, language, useProgressBar), nil
+}
+
+func runTestsLocked(client *http.Client, ipVersion, language string, useProgressBar bool) string {
 	Names = []string{}
 	resultMutex.Lock()
 	R = nil

@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -568,5 +569,34 @@ func snapshotNetworkState() func() {
 		utils.Dialer.Control = control
 		utils.Dialer.Resolver = resolver
 		ClearCache()
+	}
+}
+
+func TestClassicSelectionIsolatedFromCatalogReads(t *testing.T) {
+	state := snapshotSelectionState()
+	t.Cleanup(func() { restoreSelectionState(state) })
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-start
+		for range 20 {
+			ReadSelect("en", "21")
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		for range 20 {
+			if _, err := ListPlatforms("0"); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	close(start)
+	wg.Wait()
+	if _, err := RunTestsForSelection(nil, "invalid", "ipv4", "en", false); err == nil || !AI || M {
+		t.Fatal("invalid request changed the caller's selection")
 	}
 }
