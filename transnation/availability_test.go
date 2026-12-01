@@ -19,7 +19,8 @@ func TestAIModelCatalogFallback(t *testing.T) {
 		apiBody, status, wantInfo string
 		wantCalls                 int32
 	}{
-		{"catalog supplements the result", 403, 200, true, `{"data":[{"id":"poe-test","object":"model"}]}`, model.StatusErr, "Cloudflare challenge / API 200 catalog", 1},
+		{"official API returns a model catalog", 403, 200, true, `{"data":[{"id":"poe-test","object":"model"}]}`, model.StatusYes, "", 1},
+		{"Anthropic catalog model type", 403, 200, true, `{"data":[{"id":"claude-test","type":"model"}]}`, model.StatusYes, "", 1},
 		{"official API requires authentication", 403, 401, true, `{"type":"error","error":{"type":"authentication_error"}}`, model.StatusYes, "", 1},
 		{"official API can return a bare 401", 403, 401, true, "", model.StatusYes, "", 1},
 		{"401 with a device challenge", 403, 401, true, `{"type":"dc","cf_details":"opaque"}`, model.StatusErr, "Cloudflare challenge", 1},
@@ -27,6 +28,7 @@ func TestAIModelCatalogFallback(t *testing.T) {
 		{"429 from the API carries the status", 403, 429, true, "", model.StatusErr, "Cloudflare challenge / API 429", 1},
 		{"502 from the API carries the status", 403, 502, true, "", model.StatusErr, "Cloudflare challenge / API 502", 1},
 		{"empty catalog is inconclusive", 403, 200, true, `{"data":[]}`, model.StatusErr, "Cloudflare challenge / API 200", 1},
+		{"an unrelated object is inconclusive", 403, 200, true, `{"data":[{"id":"other","object":"page"}]}`, model.StatusErr, "Cloudflare challenge / API 200", 1},
 		{"ordinary region denial skips API", 451, 200, false, "", model.StatusNo, "", 0},
 		{"ordinary web 401 is inconclusive", 401, 401, false, "", model.StatusUnexpected, "HTTP 401", 0},
 		{"ordinary web success skips API", 200, 200, false, "", model.StatusYes, "", 0},
@@ -83,7 +85,7 @@ func TestChatGPTAppAndAPIFallbacks(t *testing.T) {
 	}{
 		{"iOS works", validEntry, "", "", "", "iOS entry", model.StatusYes, true},
 		{"Android works", "challenge", validEntry, "", "", "Android entry", model.StatusYes, true},
-		{"API model list only", "challenge", "challenge", "", "catalog", "Cloudflare challenge / API 200 catalog", model.StatusErr, true},
+		{"official model API returns a catalog", "challenge", "challenge", "", "catalog", "", model.StatusYes, true},
 		{"cookie settings do not establish ChatGPT access", "challenge", "challenge", "cookie settings", "", "Cloudflare challenge / API 200", model.StatusErr, true},
 		{"official model API authentication settles a web challenge", "challenge", "challenge", "cookie settings", "auth", "", model.StatusYes, true},
 		{"official model API authentication settles a native challenge", "", "challenge", "cookie settings", "auth", "", model.StatusYes, false},

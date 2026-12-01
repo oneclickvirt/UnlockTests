@@ -186,7 +186,6 @@ func addModelAPIEvidence(ctx context.Context, c *http.Client, result model.Resul
 	if err == nil && utils.APIAuthenticationRequired(resp, probe.url) {
 		return model.Result{Name: result.Name, Status: model.StatusYes}
 	}
-	result = noteAPIFailure(result, resp.StatusCode)
 	if err == nil && resp.StatusCode == http.StatusOK {
 		var catalog struct {
 			Data []struct {
@@ -198,13 +197,12 @@ func addModelAPIEvidence(ctx context.Context, c *http.Client, result model.Resul
 		if json.Unmarshal(resp.Bytes(), &catalog) == nil {
 			for _, entry := range catalog.Data {
 				if strings.TrimSpace(entry.ID) != "" && (entry.Object == "model" || entry.Type == "model") {
-					result.Info += " catalog"
-					break
+					return model.Result{Name: result.Name, Status: model.StatusYes}
 				}
 			}
 		}
 	}
-	return result
+	return noteAPIFailure(result, resp.StatusCode)
 }
 
 func noteAPIFailure(result model.Result, status int) model.Result {
